@@ -1,0 +1,143 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish/update the GitHub release after the Windows build"
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: "Release tag to publish (for example v0.4.0)"
+        required: true
+        default: "v0.4.0"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build and test Windows x64 app
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Verify Tkinter is available
+        shell: pwsh
+        run: |
+          python -c "import tkinter; print('Tkinter is available:', tkinter.TkVersion)"
+          python -c "from unity_project_doctor.gui import UnityProjectDoctorApp; print('GUI module imports successfully')"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Compile Python source
+        run: python -m compileall -q unity_project_doctor launch_gui.py
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build standalone Windows executable
+        run: >-
+          python -m PyInstaller
+          --noconfirm
+          --clean
+          --onefile
+          --windowed
+          --name UnityProjectDoctor
+          --paths .
+          launch_gui.py
+
+      - name: Package release files and calculate checksums
+        shell: pwsh
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = $env:INPUT_RELEASE_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = $env:REF_NAME }
+          if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq "main") { $tag = "v0.4.0" }
+
+          $sourceVersion = python -c "from unity_project_doctor import __version__; print(__version__)"
+          if ($tag -ne "v$sourceVersion") {
+            throw "Release tag '$tag' does not match source version v$sourceVersion. Update the version or choose the matching tag."
+          }
+
+          if (-not (Test-Path "dist/UnityProjectDoctor.exe")) {
+            throw "PyInstaller did not create dist/UnityProjectDoctor.exe"
+          }
+
+          $bundle = Join-Path $env:RUNNER_TEMP "UnityProjectDoctor-release"
+          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+          Copy-Item "dist/UnityProjectDoctor.exe" $bundle
+          Copy-Item "README.md", "LICENSE", "CHANGELOG.md" $bundle
+          @(
+            "Unity Project Doctor $tag — Windows x64",
+            "",
+            "Run UnityProjectDoctor.exe. No Python installation is required.",
+            "The app scans Unity project files read-only; it does not repair or modify them.",
+            "See README.md for features, limitations, and support information.",
+            ""
+          ) | Set-Content (Join-Path $bundle "QUICK-START.txt") -Encoding utf8
+
+          $zipName = "UnityProjectDoctor-$tag-Windows-x64.zip"
+          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath (Join-Path $PWD "dist/$zipName") -Force
+
+          $exeHash = (Get-FileHash "dist/UnityProjectDoctor.exe" -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash (Join-Path $PWD "dist/$zipName") -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$exeHash  UnityProjectDoctor.exe",
+            "$zipHash  $zipName"
+          ) | Set-Content "dist/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityProjectDoctor-Windows-x64
+          path: |
+            dist/UnityProjectDoctor.exe
+            dist/UnityProjectDoctor-v*-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish or update GitHub release
+        if: github.event_name == 'push' || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: Unity Project Doctor ${{ inputs.release_tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/UnityProjectDoctor.exe
+            dist/UnityProjectDoctor-*-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          body: |
+            ## Unity Project Doctor ${{ inputs.release_tag || github.ref_name }}
+
+            Windows x64 standalone desktop build.
+
+            ### Downloads
+            - **UnityProjectDoctor.exe** — standalone executable; Python is not required.
+            - **Windows x64 ZIP** — executable plus README, licence, changelog, and quick-start instructions.
+            - **SHA256SUMS.txt** — checksums to verify downloads.
+
+            ### Notes
+            The application performs read-only diagnostics. It does not repair or modify Unity project files. This build is not code-signed, so Windows SmartScreen may show a publisher/reputation warning.
