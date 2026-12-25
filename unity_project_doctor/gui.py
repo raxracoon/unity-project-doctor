@@ -12,6 +12,7 @@ from typing import Any
 
 from . import __version__
 from .checks import inspect_project
+from .comparison import compare_reports
 from .gui_helpers import filter_findings, format_summary
 from .history import HistoryStorageError, ScanHistoryStore
 from .html_report import render_html_report
@@ -42,6 +43,8 @@ class UnityProjectDoctorApp:
         self._events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._scan_running = False
         self._last_report: dict[str, Any] | None = None
+        self._previous_scan_report: dict[str, Any] | None = None
+        self._previous_scan_at = ""
         self._history_store = ScanHistoryStore()
         self._history_window: tk.Toplevel | None = None
 
@@ -98,6 +101,11 @@ class UnityProjectDoctorApp:
         )
         filter_box.pack(side="left", padx=(6, 14))
         filter_box.bind("<<ComboboxSelected>>", lambda _event: self._populate_findings())
+        self.compare_button = ttk.Button(
+            controls, text="Compare with previous scan", command=self._compare_previous_scan,
+            state="disabled",
+        )
+        self.compare_button.pack(side="right", padx=(8, 0))
         self.history_button = ttk.Button(
             controls, text="Scan history…", command=self._open_history
         )
@@ -186,6 +194,9 @@ class UnityProjectDoctorApp:
             return
 
         self._scan_running = True
+        self._previous_scan_report = None
+        self._previous_scan_at = ""
+        self.compare_button.configure(state="disabled")
         self.scan_button.configure(state="disabled")
         self.export_button.configure(state="disabled")
         self.progress.start(10)
@@ -223,20 +234,126 @@ class UnityProjectDoctorApp:
         summary = report.get("summary", {})
         self.summary_text.set(format_summary(summary))
         try:
+            previous_entry = self._find_previous_entry(report.get("project", ""))
+            if previous_entry:
+                previous_report = previous_entry.get("report")
+                if isinstance(previous_report, dict):
+                    self._previous_scan_report = previous_report
+                    self._previous_scan_at = str(previous_entry.get("scanned_at", ""))
             self._history_store.add_report(report)
             history_note = " Saved to local scan history."
         except HistoryStorageError as exc:
             history_note = f" Could not save history: {exc}"
+        self.compare_button.configure(
+            state="normal" if self._previous_scan_report else "disabled"
+        )
         self.status_text.set(f"Scan complete: {report.get('project', '')}.{history_note}")
         self.filter_status.set("All findings")
         self._populate_findings()
         if not report.get("is_directory", False):
             messagebox.showwarning("Scan completed with a problem", "The selected path could not be inspected as a project folder.")
 
+
+    @staticmethod
+    def _normalise_project_path(path: str) -> str:
+        try:
+            return str(Path(path).expanduser().resolve()).casefold()
+        except (OSError, RuntimeError):
+            return str(path).replace("\\", "/").casefold()
+
+    def _find_previous_entry(self, project_path: str) -> dict[str, Any] | None:
+        target = self._normalise_project_path(project_path)
+        for entry in self._history_store.list_entries():
+            if self._normalise_project_path(str(entry.get("project", ""))) == target:
+                report = entry.get("report")
+                if isinstance(report, dict):
+                    return entry
+        return None
+
+    def _compare_previous_scan(self) -> None:
+        if not self._last_report or not self._previous_scan_report:
+            messagebox.showinfo(
+                "No previous scan",
+                "Run another scan of the same Unity project to compare results.",
+                parent=self.root,
+            )
+            return
+        try:
+            comparison = compare_reports(self._previous_scan_report, self._last_report)
+        except ValueError as exc:
+            messagebox.showerror("Could not compare scans", str(exc), parent=self.root)
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Unity Project Doctor — Scan comparison")
+        window.geometry("820x620")
+        window.minsize(620, 420)
+        window.transient(self.root)
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(2, weight=1)
+
+        summary = comparison["summary"]
+        summary_text = (
+            f"New: {summary['introduced']}    "
+            f"Resolved: {summary['resolved']}    "
+            f"Severity changed: {summary['status_changed']}    "
+            f"Unchanged: {summary['unchanged']}"
+        )
+        ttk.Label(
+            window,
+            text=f"Comparing with previous scan: {self._previous_scan_at or 'date unavailable'}",
+            padding=(14, 12, 14, 3),
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(window, text=summary_text, padding=(14, 3, 14, 10)).grid(
+            row=1, column=0, sticky="w"
+        )
+
+        body = ttk.Frame(window, padding=(14, 0, 14, 12))
+        body.grid(row=2, column=0, sticky="nsew")
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+        output = tk.Text(body, wrap="word", font=("Segoe UI", 9), padx=10, pady=10)
+        output.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(body, orient="vertical", command=output.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        output.configure(yscrollcommand=scroll.set)
+
+        def add_section(title: str, items: list[dict[str, Any]], kind: str) -> None:
+            output.insert("end", f"{title} ({len(items)})\n", "heading")
+            if not items:
+                output.insert("end", "  None\n\n")
+                return
+            for item in items:
+                if kind == "changed":
+                    finding = item.get("current", {})
+                    prefix = f"  {item.get('from', '?')} → {item.get('to', '?')}: "
+                else:
+                    finding = item.get("finding", {})
+                    prefix = "  "
+                output.insert(
+                    "end",
+                    prefix + f"[{finding.get('check', 'unknown')}] {finding.get('message', '')}\n",
+                )
+                suggestion = finding.get("suggestion")
+                if suggestion:
+                    output.insert("end", f"      Suggestion: {suggestion}\n")
+            output.insert("end", "\n")
+
+        output.tag_configure("heading", font=("Segoe UI", 10, "bold"))
+        add_section("New findings since the previous scan", comparison["introduced"], "finding")
+        add_section("Resolved findings", comparison["resolved"], "finding")
+        add_section("Findings with changed severity", comparison["status_changed"], "changed")
+        add_section("Unchanged findings", comparison["unchanged"], "finding")
+        output.configure(state="disabled")
+        ttk.Button(window, text="Close", command=window.destroy).grid(
+            row=3, column=0, sticky="e", padx=14, pady=(0, 12)
+        )
+
     def _finish_failure(self, message: str) -> None:
         self._scan_running = False
         self.progress.stop()
         self.scan_button.configure(state="normal")
+        self.compare_button.configure(state="disabled")
         self.status_text.set("Scan failed. See the error message.")
         messagebox.showerror("Scan failed", message)
 
@@ -419,6 +536,27 @@ class UnityProjectDoctorApp:
                 messagebox.showerror("Invalid scan", "The saved report is invalid.", parent=window)
                 return
             self._last_report = report
+            self._previous_scan_report = None
+            self._previous_scan_at = ""
+            try:
+                all_entries = self._history_store.list_entries()
+                selected_index = next(
+                    (index for index, candidate in enumerate(all_entries) if candidate.get("id") == entry_id),
+                    -1,
+                )
+                target_path = self._normalise_project_path(str(report.get("project", "")))
+                for older in all_entries[selected_index + 1:]:
+                    if self._normalise_project_path(str(older.get("project", ""))) == target_path:
+                        older_report = older.get("report")
+                        if isinstance(older_report, dict):
+                            self._previous_scan_report = older_report
+                            self._previous_scan_at = str(older.get("scanned_at", ""))
+                            break
+            except HistoryStorageError:
+                pass
+            self.compare_button.configure(
+                state="normal" if self._previous_scan_report else "disabled"
+            )
             self.project_path.set(str(report.get("project", "")))
             self.summary_text.set(format_summary(report.get("summary", {})))
             self.filter_status.set("All findings")
