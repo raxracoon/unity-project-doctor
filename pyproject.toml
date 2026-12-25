@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unity-project-doctor"
-version = "0.1.0"
-description = "A read-only command-line checker for Unity project structure."
+version = "0.4.0"
+description = "Desktop and command-line read-only diagnostics for Unity projects."
 readme = "README.md"
 requires-python = ">=3.9"
 license = {file = "LICENSE"}
@@ -14,6 +14,10 @@ dependencies = []
 
 [project.scripts]
 unity-project-doctor = "unity_project_doctor.cli:main"
+unity-project-doctor-gui = "unity_project_doctor.gui:main"
 
 [tool.setuptools.packages.find]
 include = ["unity_project_doctor*"]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6.0"]

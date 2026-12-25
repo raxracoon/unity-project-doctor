@@ -1,74 +1,73 @@
 # Unity Project Doctor
 
-A small, dependency-free Python command-line tool that checks the basic structure and selected configuration files of a Unity project.
+A read-only Unity project diagnostic tool with both a desktop interface and a command-line interface. It checks project structure, package configuration, asset metadata, assembly definitions, serialized script references, and enabled build scene paths.
 
-> Status: early development (v0.1.0). Checks are intentionally conservative: a warning is not necessarily a project-breaking problem.
+> **Status:** early development (v0.4.0). Findings are conservative diagnostics, not a guarantee that a project will compile or build.
+
+## Desktop app (Windows)
+
+### Option A: Double-click launcher
+
+1. Install Python 3.9 or newer. On Windows, choose the python.org installer option that adds Python to PATH.
+2. Extract this repository ZIP.
+3. Double-click `run_gui_windows.bat`.
+4. Click **Browse…**, select the Unity project root (the folder containing `Assets`, `Packages`, and `ProjectSettings`), then click **Scan project**.
+5. Select a finding to see its description and suggested next step. Use **Export JSON report…** to save the full report.
+
+The launcher opens the GUI without a console window. This option requires Python to be installed.
+
+### Option B: Build a standalone Windows executable
+
+To create an executable that can be run on a Windows computer without Python installed:
+
+1. On a Windows development computer with Python installed, double-click `build_windows_exe.bat`.
+2. The script installs PyInstaller and builds `dist/UnityProjectDoctor.exe`.
+3. Distribute the resulting executable from the `dist` folder.
+
+The executable is built for the Windows architecture on which the build script is run. Build and test it on Windows before distributing it. PyInstaller is only needed to build the executable, not to use the source GUI.
+
+### Start GUI from a terminal (optional)
+
+```bash
+python -m unity_project_doctor.gui
+```
+
+Or, after installing the package:
+
+```bash
+unity-project-doctor-gui
+```
+
+## Command-line interface
+
+```bash
+python -m unity_project_doctor "D:/path/to/your/unity-project"
+python -m unity_project_doctor "D:/path/to/your/unity-project" --format json
+```
+
+The CLI remains available. It returns exit code `1` if errors are found and `0` otherwise.
 
 ## Features
 
-- Detects common Unity project folders (`Assets`, `Packages`, `ProjectSettings`).
-- Validates `Packages/manifest.json` when present.
-- Reads `ProjectSettings/ProjectVersion.txt` when present.
-- Reports findings as readable text or JSON.
-- Uses only the Python standard library.
+- Checks `Assets`, `Packages`, and `ProjectSettings`.
+- Validates `Packages/manifest.json` and `packages-lock.json`.
+- Checks direct dependency entries against the package lock file.
+- Reads and sanity-checks `ProjectVersion.txt`.
+- Checks enabled scene references in `EditorBuildSettings.asset`.
+- Checks asset `.meta` files for missing files, malformed GUIDs, and duplicate GUIDs.
+- Validates basic JSON structure and field types in `.asmdef` and `.asmref` files.
+- Detects common null `m_Script` markers in text-based Unity assets.
+- Desktop UI provides folder browsing, one-click scanning, severity filtering, finding details, suggestions, and JSON export.
 
-## Requirements
-
-- Python 3.9 or newer
-- Windows, macOS, or Linux
-
-## Run from source
-
-```bash
-python -m unity_project_doctor /path/to/your/unity-project
-```
-
-JSON output:
-
-```bash
-python -m unity_project_doctor /path/to/your/unity-project --format json
-```
-
-Run the test suite:
+## Run tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## What it checks
+## Safety and limitations
 
-| Check | Meaning |
-|---|---|
-| `Assets/` | Expected source asset folder exists |
-| `Packages/` | Expected package folder exists |
-| `ProjectSettings/` | Expected project settings folder exists |
-| `Packages/manifest.json` | If present, it must contain valid JSON and a `dependencies` object |
-| `ProjectVersion.txt` | If present, reports the Unity editor version |
-
-The tool does not modify your project. It does not install packages, delete files, or guarantee that a project will open successfully in Unity.
-
-## Example output
-
-```text
-Unity Project Doctor
-Project: /work/MyUnityGame
-
-[OK] Assets/ exists
-[OK] Packages/ exists
-[OK] ProjectSettings/ exists
-[OK] Packages/manifest.json is valid
-[INFO] Unity editor version: 2022.3.20f1
-
-Summary: 4 passed, 0 warnings, 0 errors
-```
-
-## Contributing
-
-Issues and pull requests are welcome. Please include:
-- Your operating system and Python version.
-- A minimal example project structure (do not upload private game assets).
-- Expected behavior and actual behavior.
-- Tests for new checks where practical.
+All scanning is read-only. The tool does not modify or delete project files, install packages, run Unity, or compile C# scripts. Some Unity assets are binary or use serialization formats that cannot be inspected. Static diagnostics can identify common problems but cannot prove that every script, asset, scene, or build is valid. Always keep backups and use version control before making repairs.
 
 ## License
 
