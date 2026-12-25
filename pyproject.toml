@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unity-project-doctor"
+version = "0.1.0"
+description = "A read-only command-line checker for Unity project structure."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {file = "LICENSE"}
+authors = [{name = "Rahul Randive"}]
+dependencies = []
+
+[project.scripts]
+unity-project-doctor = "unity_project_doctor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["unity_project_doctor*"]
