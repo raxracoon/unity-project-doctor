@@ -13,6 +13,8 @@ from typing import Any
 from . import __version__
 from .checks import inspect_project
 from .gui_helpers import filter_findings, format_summary
+from .history import HistoryStorageError, ScanHistoryStore
+from .html_report import render_html_report
 
 
 STATUS_FILTERS = {
@@ -40,6 +42,8 @@ class UnityProjectDoctorApp:
         self._events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._scan_running = False
         self._last_report: dict[str, Any] | None = None
+        self._history_store = ScanHistoryStore()
+        self._history_window: tk.Toplevel | None = None
 
         self._configure_style()
         self._build_ui()
@@ -94,8 +98,16 @@ class UnityProjectDoctorApp:
         )
         filter_box.pack(side="left", padx=(6, 14))
         filter_box.bind("<<ComboboxSelected>>", lambda _event: self._populate_findings())
+        self.history_button = ttk.Button(
+            controls, text="Scan history…", command=self._open_history
+        )
+        self.history_button.pack(side="right", padx=(8, 0))
+        self.export_html_button = ttk.Button(
+            controls, text="Export HTML report…", command=self._export_html_report, state="disabled"
+        )
+        self.export_html_button.pack(side="right", padx=(8, 0))
         self.export_button = ttk.Button(
-            controls, text="Export JSON report…", command=self._export_report, state="disabled"
+            controls, text="Export JSON…", command=self._export_report, state="disabled"
         )
         self.export_button.pack(side="right")
 
@@ -207,9 +219,15 @@ class UnityProjectDoctorApp:
         self.scan_button.configure(state="normal")
         self._last_report = report
         self.export_button.configure(state="normal")
+        self.export_html_button.configure(state="normal")
         summary = report.get("summary", {})
         self.summary_text.set(format_summary(summary))
-        self.status_text.set(f"Scan complete: {report.get('project', '')}")
+        try:
+            self._history_store.add_report(report)
+            history_note = " Saved to local scan history."
+        except HistoryStorageError as exc:
+            history_note = f" Could not save history: {exc}"
+        self.status_text.set(f"Scan complete: {report.get('project', '')}.{history_note}")
         self.filter_status.set("All findings")
         self._populate_findings()
         if not report.get("is_directory", False):
@@ -295,6 +313,154 @@ class UnityProjectDoctorApp:
             return
         self.status_text.set(f"Report exported: {destination}")
         messagebox.showinfo("Report saved", "The JSON report was saved successfully.")
+
+
+    def _export_html_report(self) -> None:
+        if not self._last_report:
+            return
+        destination = filedialog.asksaveasfilename(
+            title="Export HTML scan report",
+            defaultextension=".html",
+            initialfile="unity-project-doctor-report.html",
+            filetypes=(("HTML report", "*.html"), ("All files", "*.*")),
+        )
+        if not destination:
+            return
+        try:
+            Path(destination).write_text(
+                render_html_report(self._last_report), encoding="utf-8"
+            )
+        except OSError as exc:
+            messagebox.showerror("Could not save report", str(exc))
+            return
+        self.status_text.set(f"HTML report exported: {destination}")
+        messagebox.showinfo("Report saved", "The HTML report was saved successfully.")
+
+    def _open_history(self) -> None:
+        if self._history_window is not None and self._history_window.winfo_exists():
+            self._history_window.lift()
+            return
+        try:
+            entries = self._history_store.list_entries()
+        except HistoryStorageError as exc:
+            messagebox.showerror("Could not open scan history", str(exc))
+            return
+
+        window = tk.Toplevel(self.root)
+        self._history_window = window
+        window.title("Unity Project Doctor — Scan history")
+        window.geometry("850x430")
+        window.minsize(650, 300)
+        window.transient(self.root)
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12)
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        columns = ("date", "project", "errors", "warnings", "passed")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="browse")
+        for column, label in (
+            ("date", "Scanned"), ("project", "Project"), ("errors", "Errors"),
+            ("warnings", "Warnings"), ("passed", "Passed"),
+        ):
+            tree.heading(column, text=label)
+        tree.column("date", width=155, minwidth=135, stretch=False)
+        tree.column("project", width=390, minwidth=200, stretch=True)
+        for column in ("errors", "warnings", "passed"):
+            tree.column(column, width=75, minwidth=65, stretch=False, anchor="center")
+        tree.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        tree.configure(yscrollcommand=scroll.set)
+
+        def populate() -> None:
+            for row in tree.get_children():
+                tree.delete(row)
+            try:
+                current = self._history_store.list_entries()
+            except HistoryStorageError as exc:
+                messagebox.showerror("History error", str(exc), parent=window)
+                return
+            for entry in current:
+                summary = entry.get("summary", {})
+                tree.insert(
+                    "", "end", iid=entry["id"],
+                    values=(
+                        entry.get("scanned_at", ""), entry.get("project", ""),
+                        summary.get("errors", 0), summary.get("warnings", 0),
+                        summary.get("passed", 0),
+                    ),
+                )
+            if not current:
+                self.status_text.set("Scan history is empty.")
+
+        def selected_id() -> str | None:
+            selection = tree.selection()
+            return selection[0] if selection else None
+
+        def load_selected() -> None:
+            entry_id = selected_id()
+            if not entry_id:
+                messagebox.showinfo("Select a scan", "Choose a scan from the history list first.", parent=window)
+                return
+            try:
+                entry = self._history_store.get_entry(entry_id)
+            except HistoryStorageError as exc:
+                messagebox.showerror("History error", str(exc), parent=window)
+                return
+            if not entry:
+                messagebox.showwarning("Scan not found", "That history entry is no longer available.", parent=window)
+                populate()
+                return
+            report = entry.get("report", {})
+            if not isinstance(report, dict):
+                messagebox.showerror("Invalid scan", "The saved report is invalid.", parent=window)
+                return
+            self._last_report = report
+            self.project_path.set(str(report.get("project", "")))
+            self.summary_text.set(format_summary(report.get("summary", {})))
+            self.filter_status.set("All findings")
+            self.export_button.configure(state="normal")
+            self.export_html_button.configure(state="normal")
+            self._populate_findings()
+            self.status_text.set(f"Loaded previous scan: {report.get('project', '')}")
+            window.destroy()
+
+        def delete_selected() -> None:
+            entry_id = selected_id()
+            if not entry_id:
+                messagebox.showinfo("Select a scan", "Choose a scan to delete first.", parent=window)
+                return
+            if not messagebox.askyesno("Delete scan", "Delete the selected history entry? The Unity project will not be affected.", parent=window):
+                return
+            try:
+                self._history_store.delete_entry(entry_id)
+            except HistoryStorageError as exc:
+                messagebox.showerror("History error", str(exc), parent=window)
+                return
+            populate()
+
+        def clear_history() -> None:
+            if not messagebox.askyesno("Clear scan history", "Delete all locally saved scan history? This cannot be undone. Unity projects will not be affected.", parent=window):
+                return
+            try:
+                self._history_store.clear()
+            except HistoryStorageError as exc:
+                messagebox.showerror("History error", str(exc), parent=window)
+                return
+            populate()
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Button(buttons, text="Load selected", command=load_selected).pack(side="left")
+        ttk.Button(buttons, text="Delete selected", command=delete_selected).pack(side="left", padx=8)
+        ttk.Button(buttons, text="Clear history…", command=clear_history).pack(side="left")
+        ttk.Button(buttons, text="Close", command=window.destroy).pack(side="right")
+        tree.bind("<Double-1>", lambda _event: load_selected())
+        populate()
+        window.protocol("WM_DELETE_WINDOW", window.destroy)
 
 
 def main() -> None:
