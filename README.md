@@ -2,7 +2,7 @@
 
 A read-only Unity project diagnostic tool with a desktop interface and command-line interface. It checks project structure, package configuration, asset metadata, assembly definitions, serialized script references, and enabled build scene paths.
 
-> **Status:** early development (v0.5.0). Findings are conservative diagnostics, not a guarantee that a project will compile or build.
+> **Status:** early development (v0.6.0). Findings are conservative diagnostics, not a guarantee that a project will compile or build.
 
 ## Desktop app (Windows)
 
@@ -18,7 +18,7 @@ A read-only Unity project diagnostic tool with a desktop interface and command-l
 
 A Windows x64 executable can be built with `build_windows_exe.bat` or downloaded from the GitHub Releases page when a release asset is published. Users of the standalone executable do not need Python installed.
 
-## Version 0.5.0 desktop features
+## Version 0.6.0 desktop features
 
 - Browse for a Unity project and run a scan in the background.
 - Filter findings by status and inspect suggested next steps.
@@ -26,6 +26,7 @@ A Windows x64 executable can be built with `build_windows_exe.bat` or downloaded
 - Export self-contained HTML reports that can be opened in a browser or shared with a team.
 - Automatically save the most recent 30 scan reports in local user data.
 - Open scan history, load a previous report, delete one history entry, or clear all history.
+- Compare consecutive scans of the same project directly from the desktop interface, showing newly introduced, resolved, unchanged, and severity-changed findings.
 - Preserve the command-line interface and existing scanner checks.
 
 ## Local scan history and privacy

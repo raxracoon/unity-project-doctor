@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Added scan comparison for consecutive scans of the same Unity project.
+- Highlights newly introduced findings, resolved findings, unchanged findings, and severity changes.
+- Added comparison support when loading historical scans.
+- Kept scan history local and all diagnostics read-only.
+- Added unit tests for comparison logic.
+
+
 ## 0.5.0
 
 - Added local scan history with a bounded, per-user history file (last 30 scans).
