@@ -1,6 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- Added local scan history with a bounded, per-user history file (last 30 scans).
+- Added a scan history window to load previous reports, delete individual entries, or clear history.
+- Added standalone HTML report export with severity badges, summary cards, findings, and suggested next steps.
+- HTML output escapes report content and uses no external scripts, fonts, or network resources.
+- Kept the existing command-line interface, JSON export, scanner checks, and read-only behavior.
+
 ## 0.4.0
+
+
 
 - Added a Tkinter desktop app with folder browsing and one-click scanning.
 - Added a findings table with severity colours and status filtering.
